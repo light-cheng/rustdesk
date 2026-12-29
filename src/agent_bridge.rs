@@ -769,7 +769,9 @@ fn mouse_move(session_handle: &str, x: i32, y: i32) -> Result<Value, String> {
     ensure_mcp_enabled()?;
     let session_id = resolve_actual_session_id(session_handle)?;
     let session = desktop_session(session_handle)?;
-    session.send_mouse_agent(MOUSE_TYPE_MOVE, x, y, false, false, false, false);
+    with_agent_input_bypass(|| {
+        session.send_mouse_agent(MOUSE_TYPE_MOVE, x, y, false, false, false, false);
+    });
     Ok(json!({
         "success": true,
         "session": session_handle,
@@ -790,27 +792,29 @@ fn mouse_click(
     let session_id = resolve_actual_session_id(session_handle)?;
     let session = desktop_session(session_handle)?;
     let button_mask = mouse_button_mask(button)?;
-    session.send_mouse_agent(MOUSE_TYPE_MOVE, x, y, false, false, false, false);
-    for _ in 0..clicks.max(1) {
-        session.send_mouse_agent(
-            button_mask << 3 | MOUSE_TYPE_DOWN,
-            x,
-            y,
-            false,
-            false,
-            false,
-            false,
-        );
-        session.send_mouse_agent(
-            button_mask << 3 | MOUSE_TYPE_UP,
-            x,
-            y,
-            false,
-            false,
-            false,
-            false,
-        );
-    }
+    with_agent_input_bypass(|| {
+        session.send_mouse_agent(MOUSE_TYPE_MOVE, x, y, false, false, false, false);
+        for _ in 0..clicks.max(1) {
+            session.send_mouse_agent(
+                button_mask << 3 | MOUSE_TYPE_DOWN,
+                x,
+                y,
+                false,
+                false,
+                false,
+                false,
+            );
+            session.send_mouse_agent(
+                button_mask << 3 | MOUSE_TYPE_UP,
+                x,
+                y,
+                false,
+                false,
+                false,
+                false,
+            );
+        }
+    });
     Ok(json!({
         "success": true,
         "session": session_handle,
@@ -830,7 +834,9 @@ fn keyboard_input(session_handle: &str, text: &str) -> Result<Value, String> {
     key_event.mode = KeyboardMode::Legacy.into();
     key_event.press = true;
     key_event.set_seq(text.to_string());
-    session.send_key_event_agent(&key_event);
+    with_agent_input_bypass(|| {
+        session.send_key_event_agent(&key_event);
+    });
     Ok(json!({
         "success": true,
         "session": session_handle,
@@ -1663,9 +1669,12 @@ fn desktop_session_registry() -> &'static Mutex<HashMap<String, DesktopSessionHa
     DESKTOP_SESSION_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+pub fn is_agent_input_bypassed() -> bool {
+    AGENT_INPUT_BYPASS.with(|flag| flag.get() > 0)
+}
+
 pub fn should_drop_user_input(peer_id: &str) -> bool {
-    let bypassed = AGENT_INPUT_BYPASS.with(|flag| flag.get() > 0);
-    if bypassed {
+    if is_agent_input_bypassed() {
         return false;
     }
     LOCKED_REMOTE_INPUT_PEERS
@@ -1988,6 +1997,57 @@ impl ProtocolError {
 mod tests {
     use super::{compact_rgba, route_http_request, HttpRequest};
     use std::collections::HashMap;
+
+    #[test]
+    fn mcp_input_bypasses_modifier_swaps() {
+        use crate::{client::Interface, flutter::FlutterHandler, ui_session_interface::Session};
+        use base::message_proto::{ControlKey, KeyEvent, MouseEvent};
+
+        let session = Session::<FlutterHandler>::default();
+        session.lc.write().unwrap().get_config().allow_swap_key.v = true;
+        let mut key = KeyEvent::new();
+        key.set_control_key(ControlKey::Control);
+        let mut mouse = MouseEvent::new();
+        mouse.modifiers.push(ControlKey::Control.into());
+
+        let mut normal_key = key.clone();
+        let mut normal_mouse = mouse.clone();
+        session.swap_modifier_key(&mut normal_key);
+        session.swap_modifier_mouse(&mut normal_mouse);
+        assert!(crate::is_control_key(&normal_key, &ControlKey::Meta));
+        assert_eq!(normal_mouse.modifiers[0].enum_value_or_default(), ControlKey::Meta);
+
+        super::with_agent_input_bypass(|| {
+            session.swap_modifier_key(&mut key);
+            session.swap_modifier_mouse(&mut mouse);
+        });
+        assert!(crate::is_control_key(&key, &ControlKey::Control));
+        assert_eq!(mouse.modifiers[0].enum_value_or_default(), ControlKey::Control);
+        assert!(!super::is_agent_input_bypassed());
+
+        if cfg!(windows) {
+            let mut config = session.lc.write().unwrap();
+            config.get_config().allow_swap_key.v = false;
+            config.get_config().info.platform = "Mac OS".to_owned();
+            drop(config);
+            let mut alt = KeyEvent::new();
+            alt.set_control_key(ControlKey::Alt);
+            let mut alt_mouse = MouseEvent::new();
+            alt_mouse.modifiers.push(ControlKey::Alt.into());
+            let mut normal_alt = alt.clone();
+            let mut normal_alt_mouse = alt_mouse.clone();
+            session.swap_modifier_key(&mut normal_alt);
+            session.swap_modifier_mouse(&mut normal_alt_mouse);
+            assert!(crate::is_control_key(&normal_alt, &ControlKey::Meta));
+            assert_eq!(normal_alt_mouse.modifiers[0].enum_value_or_default(), ControlKey::Meta);
+            super::with_agent_input_bypass(|| {
+                session.swap_modifier_key(&mut alt);
+                session.swap_modifier_mouse(&mut alt_mouse);
+            });
+            assert!(crate::is_control_key(&alt, &ControlKey::Alt));
+            assert_eq!(alt_mouse.modifiers[0].enum_value_or_default(), ControlKey::Alt);
+        }
+    }
 
     #[test]
     fn rejects_browser_origin() {

@@ -136,4 +136,6 @@ CI compilation and actual execution on Apple Silicon, coexistence, permissions, 
 
 The `windows-x64` job uses Windows 2022, Rust 1.75, Flutter 3.24.5, the default Flutter bridge, and `x64-windows-static` vcpkg dependencies. It builds with `--hwcodec` and without `--vram`, and produces `RustDeskMCP-windows-x64-1.5.5.zip` with a SHA-256 file. Extract the archive into its own directory and start `RustDeskMCP.exe`. The portable package does not require signing secrets.
 
+When a Windows client controls macOS and **Swap control-command key** is off, Alt and Win are exchanged for the remote Mac, including keyboard and mouse modifiers. MCP keyboard and mouse input bypasses both this mapping and the built-in swap. A macOS client controlling Windows keeps the upstream behavior; its toolbar setting controls the built-in swap.
+
 The official public server defaults in `libs/hbb_common` are unchanged.

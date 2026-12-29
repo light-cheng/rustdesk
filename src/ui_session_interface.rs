@@ -58,6 +58,131 @@ mod mobile_wheel;
 
 const CHANGE_RESOLUTION_VALID_TIMEOUT_SECS: u64 = 15;
 
+/// A Windows client controlling a macOS peer keeps the physical bottom-row order of a Mac keyboard
+/// (Control - Option - Command): local Alt is sent as Command and local Win/Super as Option.
+///
+/// The mapping is stateless and symmetric, so press and release stay paired.
+fn swap_alt_meta_for_macos_peer(msg: &mut KeyEvent) {
+    if let Some(key_event::Union::ControlKey(ck)) = msg.union {
+        msg.set_control_key(swap_alt_meta_control_key(ck.enum_value_or_default()));
+    }
+    msg.modifiers = msg
+        .modifiers
+        .iter()
+        .map(|ck| {
+            hbb_common::protobuf::EnumOrUnknown::new(swap_alt_meta_control_key(
+                ck.enum_value_or_default(),
+            ))
+        })
+        .collect();
+    // `chr` carries a peer keycode in map/translate mode, but a character in legacy mode.
+    if msg.mode.enum_value_or(KeyboardMode::Legacy) != KeyboardMode::Legacy {
+        let code = msg.chr();
+        if code != 0 {
+            let key = swap_alt_meta_rdev_key(rdev::macos_key_from_code(code as _));
+            if let Some(code) = rdev::macos_keycode_from_key(key) {
+                msg.set_chr(code as _);
+            }
+        }
+    }
+}
+
+fn swap_alt_meta_control_key(ck: ControlKey) -> ControlKey {
+    match ck {
+        ControlKey::Alt => ControlKey::Meta,
+        ControlKey::Meta => ControlKey::Alt,
+        ControlKey::RAlt => ControlKey::RWin,
+        ControlKey::RWin => ControlKey::RAlt,
+        ck => ck,
+    }
+}
+
+fn swap_alt_meta_rdev_key(key: rdev::Key) -> rdev::Key {
+    match key {
+        rdev::Key::Alt => rdev::Key::MetaLeft,
+        rdev::Key::MetaLeft => rdev::Key::Alt,
+        rdev::Key::AltGr => rdev::Key::MetaRight,
+        rdev::Key::MetaRight => rdev::Key::AltGr,
+        key => key,
+    }
+}
+
+fn is_macos_peer(peer_platform: &str) -> bool {
+    let mut platform = peer_platform.to_lowercase();
+    platform.retain(|c| !c.is_whitespace());
+    platform == "macos"
+}
+
+#[cfg(test)]
+mod alt_meta_swap_tests {
+    use super::*;
+
+    #[test]
+    fn alt_meta_mapping_is_symmetric() {
+        assert!(is_macos_peer("Mac OS"));
+        assert!(is_macos_peer("macOS"));
+        assert!(!is_macos_peer("Windows"));
+        for (from, to) in [
+            (ControlKey::Alt, ControlKey::Meta),
+            (ControlKey::Meta, ControlKey::Alt),
+            (ControlKey::RAlt, ControlKey::RWin),
+            (ControlKey::RWin, ControlKey::RAlt),
+        ] {
+            assert_eq!(swap_alt_meta_control_key(from), to);
+            assert_eq!(swap_alt_meta_control_key(to), from);
+        }
+        for (from, to) in [
+            (rdev::Key::Alt, rdev::Key::MetaLeft),
+            (rdev::Key::MetaLeft, rdev::Key::Alt),
+            (rdev::Key::AltGr, rdev::Key::MetaRight),
+            (rdev::Key::MetaRight, rdev::Key::AltGr),
+        ] {
+            assert_eq!(swap_alt_meta_rdev_key(from), to);
+            assert_eq!(swap_alt_meta_rdev_key(to), from);
+        }
+        // Keys outside the swap keep their position.
+        assert_eq!(
+            swap_alt_meta_control_key(ControlKey::Control),
+            ControlKey::Control
+        );
+        assert_eq!(swap_alt_meta_rdev_key(rdev::Key::KeyC), rdev::Key::KeyC);
+    }
+
+    fn map_mode_event(code: u32, down: bool) -> KeyEvent {
+        let mut evt = KeyEvent::new();
+        evt.mode = KeyboardMode::Map.into();
+        evt.down = down;
+        evt.set_chr(code);
+        evt.modifiers.push(ControlKey::Alt.into());
+        evt
+    }
+
+    #[test]
+    fn keycodes_swap_on_press_and_release() {
+        let alt = rdev::macos_keycode_from_key(rdev::Key::Alt).unwrap();
+        let meta = rdev::macos_keycode_from_key(rdev::Key::MetaLeft).unwrap();
+        for down in [true, false] {
+            let mut evt = map_mode_event(alt as _, down);
+            swap_alt_meta_for_macos_peer(&mut evt);
+            assert_eq!(evt.chr(), meta as u32);
+            assert_eq!(evt.down, down);
+            assert_eq!(evt.modifiers[0].enum_value_or_default(), ControlKey::Meta);
+        }
+    }
+
+    #[test]
+    fn legacy_mode_characters_are_kept() {
+        let mut evt = KeyEvent::new();
+        evt.mode = KeyboardMode::Legacy.into();
+        evt.set_chr('c' as _);
+        evt.modifiers.push(ControlKey::Alt.into());
+        swap_alt_meta_for_macos_peer(&mut evt);
+        // `chr` is a character in legacy mode, only the modifier state may change.
+        assert_eq!(evt.chr(), 'c' as u32);
+        assert_eq!(evt.modifiers[0].enum_value_or_default(), ControlKey::Meta);
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Session<T: InvokeUiSession> {
     pub password: String,
@@ -701,6 +826,10 @@ impl<T: InvokeUiSession> Session<T> {
     }
 
     pub fn swap_modifier_key(&self, msg: &mut KeyEvent) {
+        #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+        if crate::agent_bridge::is_agent_input_bypassed() {
+            return;
+        }
         let allow_swap_key = self.get_toggle_option("allow_swap_key".to_string());
         if allow_swap_key {
             if let Some(key_event::Union::ControlKey(ck)) = msg.union {
@@ -772,6 +901,8 @@ impl<T: InvokeUiSession> Session<T> {
                 };
                 msg.set_chr(key);
             }
+        } else if cfg!(windows) && is_macos_peer(&self.peer_platform()) {
+            swap_alt_meta_for_macos_peer(msg);
         }
     }
 
@@ -1985,6 +2116,10 @@ impl<T: InvokeUiSession> Interface for Session<T> {
     }
 
     fn swap_modifier_mouse(&self, msg: &mut base::protos::message::MouseEvent) {
+        #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+        if crate::agent_bridge::is_agent_input_bypassed() {
+            return;
+        }
         let allow_swap_key = self.get_toggle_option("allow_swap_key".to_string());
         if allow_swap_key {
             msg.modifiers = msg
@@ -2000,6 +2135,16 @@ impl<T: InvokeUiSession> Interface for Session<T> {
                         _ => ck,
                     };
                     hbb_common::protobuf::EnumOrUnknown::new(ck)
+                })
+                .collect();
+        } else if cfg!(windows) && is_macos_peer(&self.peer_platform()) {
+            msg.modifiers = msg
+                .modifiers
+                .iter()
+                .map(|ck| {
+                    hbb_common::protobuf::EnumOrUnknown::new(swap_alt_meta_control_key(
+                        ck.enum_value_or_default(),
+                    ))
                 })
                 .collect();
         };

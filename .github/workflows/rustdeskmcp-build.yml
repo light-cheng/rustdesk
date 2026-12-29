@@ -163,6 +163,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Move-Item ./flutter/build/windows/x64/runner/Release ./RustDeskMCP
           Rename-Item ./RustDeskMCP/rustdesk.exe RustDeskMCP.exe
+      - name: Test keyboard mapping and MCP input bypass
+        shell: bash
+        run: |
+          FEATURES=$(python3 ./build.py --portable --flutter --skip-portable-pack --hwcodec --print-features)
+          cargo test --locked --release --lib --features "$FEATURES" alt_meta_swap_tests
+          cargo test --locked --release --lib --features "$FEATURES" mcp_input_bypasses_modifier_swaps
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: topmostwindow-artifacts-x64
