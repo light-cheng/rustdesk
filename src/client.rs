@@ -2896,6 +2896,19 @@ impl Deref for LoginConfigHandler {
 }
 
 impl LoginConfigHandler {
+    #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+    pub fn has_login_challenge(&self) -> bool {
+        !self.hash.salt.is_empty() && !self.hash.challenge.is_empty()
+    }
+
+    #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+    pub fn queue_shared_password(&mut self, password: String) {
+        self.password.clear();
+        self.password_source = Default::default();
+        self.remember = false;
+        self.shared_password = Some(password);
+    }
+
     pub(crate) fn set_hash(&mut self, hash: Hash) {
         self.hash = hash;
     }

@@ -1287,6 +1287,15 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
               _OptionCheckBox(context, 'Enable blocking user input',
                   kOptionEnableBlockInput,
                   enabled: enabled, fakeValue: fakeValue),
+            _OptionCheckBox(
+              context, 'Enable MCP server', kOptionEnableMcpServer,
+              enabled: enabled,
+              isServer: false,
+              optGetter: () =>
+                  bind.mainGetLocalOption(key: kOptionEnableMcpServer) == 'Y',
+              optSetter: (key, value) async =>
+                  await bind.mainSetLocalOption(key: key, value: value ? 'Y' : 'N'),
+            ),
             if (bind.mainSupportedPrivacyModeImpls() != '[]')
               _OptionCheckBox(
                   context, 'Enable privacy mode', kOptionEnablePrivacyMode,

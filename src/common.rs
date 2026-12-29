@@ -128,6 +128,56 @@ pub fn init_sodium() {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn is_mcp_executable() -> bool {
+    std::env::current_exe()
+        .ok()
+        .map_or(false, |path| {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .map_or(false, |name| name.eq_ignore_ascii_case("RustDeskMCP"))
+                || path.ancestors().any(|ancestor| {
+                    ancestor
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .map_or(false, |name| name.eq_ignore_ascii_case("RustDeskMCP.app"))
+                })
+        })
+}
+
+pub fn pre_global_init_app_name() {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if is_mcp_executable() {
+        *hbb_common::config::APP_NAME.write().unwrap() = "RustDeskMCP".to_owned();
+        std::env::set_var(PORTABLE_APPNAME_RUNTIME_ENV_KEY, "RustDeskMCP");
+        return;
+    }
+    let app_name = std::env::var("RUSTDESK_MCP_APP_NAME")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|path| {
+                    path.file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .map(|stem| stem.to_string())
+                })
+                .filter(|name| name.eq_ignore_ascii_case("RustDeskMCP"))
+        });
+    let Some(app_name) = app_name else {
+        return;
+    };
+    *hbb_common::config::APP_NAME.write().unwrap() = app_name.clone();
+    if std::env::var(PORTABLE_APPNAME_RUNTIME_ENV_KEY)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .is_none()
+    {
+        std::env::set_var(PORTABLE_APPNAME_RUNTIME_ENV_KEY, &app_name);
+    }
+}
+
 pub fn global_init() -> bool {
     init_sodium();
     #[cfg(all(target_os = "linux", feature = "drm"))]
@@ -2636,7 +2686,13 @@ pub fn read_custom_client(config: &str) {
 
     if let Some(app_name) = data.remove("app-name") {
         if let Some(app_name) = app_name.as_str() {
-            *config::APP_NAME.write().unwrap() = app_name.to_owned();
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            let allow_override = !is_mcp_executable();
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            let allow_override = true;
+            if allow_override {
+                *config::APP_NAME.write().unwrap() = app_name.to_owned();
+            }
         }
     }
 

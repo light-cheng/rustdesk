@@ -685,6 +685,10 @@ impl<T: InvokeUiSession> Session<T> {
     }
 
     pub fn input_os_password(&self, pass: String, activate: bool) {
+        #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+        if crate::agent_bridge::should_drop_user_input(self.lc.read().unwrap().get_id()) {
+            return;
+        }
         input_os_password(pass, activate, self.clone());
     }
 
@@ -772,6 +776,14 @@ impl<T: InvokeUiSession> Session<T> {
     }
 
     pub fn send_key_event(&self, evt: &KeyEvent) {
+        #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+        if crate::agent_bridge::should_drop_user_input(self.lc.read().unwrap().get_id()) {
+            return;
+        }
+        self.send_key_event_agent(evt);
+    }
+
+    pub fn send_key_event_agent(&self, evt: &KeyEvent) {
         // mode: legacy(0), map(1), translate(2), auto(3)
 
         let mut msg = evt.clone();
@@ -912,6 +924,14 @@ impl<T: InvokeUiSession> Session<T> {
     }
 
     pub fn input_string(&self, value: &str) {
+        #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+        if crate::agent_bridge::should_drop_user_input(self.lc.read().unwrap().get_id()) {
+            return;
+        }
+        self.input_string_agent(value);
+    }
+
+    pub fn input_string_agent(&self, value: &str) {
         let mut key_event = KeyEvent::new();
         key_event.set_seq(value.to_owned());
         let mut msg_out = Message::new();
@@ -1238,6 +1258,23 @@ impl<T: InvokeUiSession> Session<T> {
 
     pub fn send_mouse(
         &self,
+        mask: i32,
+        x: i32,
+        y: i32,
+        alt: bool,
+        ctrl: bool,
+        shift: bool,
+        command: bool,
+    ) {
+        #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+        if crate::agent_bridge::should_drop_user_input(self.lc.read().unwrap().get_id()) {
+            return;
+        }
+        self.send_mouse_agent(mask, x, y, alt, ctrl, shift, command);
+    }
+
+    pub fn send_mouse_agent(
+        &self,
         mut mask: i32,
         x: i32,
         y: i32,
@@ -1405,6 +1442,16 @@ impl<T: InvokeUiSession> Session<T> {
         remember: bool,
     ) {
         self.send(Data::Login((os_username, os_password, password, remember)));
+    }
+
+    #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+    pub fn queue_password(&self, password: String) {
+        self.lc.write().unwrap().queue_shared_password(password);
+    }
+
+    #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+    pub fn has_login_challenge(&self) -> bool {
+        self.lc.read().unwrap().has_login_challenge()
     }
 
     pub fn send2fa(&self, code: String, trust_this_device: bool) {

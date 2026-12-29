@@ -35,6 +35,8 @@ pub(crate) mod update_hash;
 mod manual_update;
 mod version;
 pub use version::*;
+#[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+pub mod agent_bridge;
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
 mod bridge_generated;
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]

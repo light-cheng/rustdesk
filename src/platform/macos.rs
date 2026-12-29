@@ -390,11 +390,16 @@ fn update_daemon_agent(agent_plist_file: String, update_source: UpdateSource) ->
 
 fn correct_app_name(s: &str) -> String {
     let mut s = s.to_owned();
-    if let Some(bundleid) = get_bundle_id() {
-        s = s.replace("com.carriez.rustdesk", &bundleid);
+    let bundle_marker = "__RUSTDESK_BUNDLE_IDENTIFIER__";
+    let bundle_id = get_bundle_id();
+    if bundle_id.is_some() {
+        s = s.replace("com.carriez.rustdesk", bundle_marker);
     }
     s = s.replace("rustdesk", &crate::get_app_name().to_lowercase());
     s = s.replace("RustDesk", &crate::get_app_name());
+    if let Some(bundle_id) = bundle_id {
+        s = s.replace(bundle_marker, &bundle_id);
+    }
     s
 }
 
