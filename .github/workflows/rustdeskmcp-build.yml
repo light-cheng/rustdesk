@@ -12,6 +12,14 @@ on:
           - windows-x64
         default: all
         required: true
+      macos_runner:
+        description: macOS arm64 runner image
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+        default: macos-26
+        required: true
 
 permissions:
   contents: read
@@ -42,7 +50,7 @@ jobs:
   macos-arm64:
     if: ${{ inputs.target == 'all' || inputs.target == 'macos-arm64' }}
     needs: generate-bridge
-    runs-on: macos-26
+    runs-on: ${{ inputs.macos_runner || 'macos-26' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
