@@ -392,8 +392,7 @@ jobs:
             cp -r "$BUNDLE"/* tmpdeb/usr/share/rustdeskmcp/
             ln -s /usr/share/rustdeskmcp/rustdeskmcp tmpdeb/usr/bin/rustdeskmcp
 
-            shopt -s nullglob
-            drmtap_sos=("$DRMTAP_PREBUILT_DIR"/libdrmtap.so.0.*)
+            mapfile -d '' -t drmtap_sos < <(find "$DRMTAP_PREBUILT_DIR" -maxdepth 1 -type f -name 'libdrmtap.so.0.*' -print0)
             if [ "${#drmtap_sos[@]}" -ne 1 ]; then
               echo "::error::expected one libdrmtap.so.0.*, found ${#drmtap_sos[@]}: ${drmtap_sos[*]-none}"
               exit 1
