@@ -349,10 +349,12 @@ jobs:
             export CARGO_INCREMENTAL=0
 
             FEATURES="hwcodec,flutter,unix-file-copy-paste,drm,drm-wake"
-            cargo build --locked --lib --features "$FEATURES" --release
-            cargo test --locked --release --lib --features "$FEATURES" mcp_input_bypasses_modifier_swaps
-            cargo test --locked --release --lib --features "$FEATURES" test_is_mcp_exe_path
+            # Host-built hwcodec requires fcntl64, unavailable in the Ubuntu 18.04 container.
+            TEST_FEATURES="flutter,unix-file-copy-paste,drm,drm-wake"
+            cargo test --locked --release --lib --features "$TEST_FEATURES" mcp_input_bypasses_modifier_swaps
+            cargo test --locked --release --lib --features "$TEST_FEATURES" test_is_mcp_exe_path
             cargo test --locked --release -p scrap --features drm abi_gate
+            cargo build --locked --lib --features "$FEATURES" --release
             rm -rf target/release/deps target/release/build ~/.cargo
 
             # Install pinned Flutter SDK
