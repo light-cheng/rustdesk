@@ -124,13 +124,13 @@ The transport is JSON-RPC 2.0 over HTTP `POST`. Requests carrying an `Origin` he
 
 ## macOS Apple Silicon
 
-The manual **Build RustDeskMCP** Actions workflow accepts `all`, `macos-arm64`, `windows-x64`, or `linux-x64`. The macOS job uses the `macos-26` runner, Rust 1.81, Flutter 3.44.9, the matching Flutter bridge, and `arm64-osx` vcpkg dependencies. It produces an unsigned `RustDeskMCP-1.5.5-aarch64.dmg` and SHA-256 file. The build targets macOS 12.3 or newer and needs no Apple signing secrets.
+The manual **Build RustDeskMCP** Actions workflow accepts `all`, `macos-arm64`, `windows-x64`, or `linux-x64`. The macOS job defaults to the `macos-26` runner and also offers `macos-15`. It uses Rust 1.81, Flutter 3.44.9, the matching Flutter bridge, and `arm64-osx` vcpkg dependencies. Before creating `RustDeskMCP-1.5.5-aarch64.dmg` and its SHA-256 file, it ad-hoc re-signs the app with `.github/scripts/sign-macos-app.sh` and verifies its `--version` output. The build targets macOS 12.3 or newer and needs no Apple signing secrets.
 
-Install `RustDeskMCP.app` alongside the official app. Its executable is `RustDeskMCP`, bundle ID is `com.carriez.rustdeskmcp`, and URL scheme is `rustdeskmcp://`. Its normal configuration and IPC paths use the RustDeskMCP app name. The local MCP endpoint is shared by all copies of this fork, so only one can bind port 59940.
+Copy `RustDeskMCP.app` to `/Applications` alongside the official app. On first launch, clear quarantine with `xattr -cr /Applications/RustDeskMCP.app` or allow the app in System Settings → Privacy & Security. Its executable is `RustDeskMCP`, bundle ID is `com.carriez.rustdeskmcp`, and URL scheme is `rustdeskmcp://`. Its normal configuration and IPC paths use the RustDeskMCP app name. The local MCP endpoint is shared by all copies of this fork, so only one can bind port 59940.
 
 Start the app, enable **Settings → Security → Enable MCP server**, then connect an MCP client to `http://127.0.0.1:59940/mcp`. The macOS build uses `--hwcodec --screencapturekit` without `--vram`: decoded frames reach the RGBA capture hook. GPU-only texture capture is not supported by the bridge. Mouse coordinates, keyboard layout and modifier behavior depend on the remote desktop; terminal decoding uses a per-chunk UTF-8/GBK heuristic, so split multibyte characters or other encodings may be corrupted.
 
-CI compilation and actual execution on Apple Silicon, coexistence, permissions, session forwarding, frame capture, and interoperability with Windows and macOS peers must be verified using the resulting DMG. The unsigned app is not notarized.
+CI compilation and actual execution on Apple Silicon, coexistence, permissions, session forwarding, frame capture, and interoperability with Windows and macOS peers must be verified using the resulting DMG. The ad-hoc signed app is not Developer ID notarized.
 
 ## Windows x64
 

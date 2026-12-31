@@ -17,7 +17,7 @@ This fork keeps the upstream RustDesk codebase as its foundation and adds MCP-re
 Prominent modifications in this fork include:
 
 - an embedded localhost MCP server inside the Flutter desktop client
-- a separate macOS and Windows app identity, `RustDeskMCP`, to avoid colliding with a normal RustDesk installation
+- a separate macOS, Windows, and Linux app identity, `RustDeskMCP`, to avoid colliding with a normal RustDesk installation
 - MCP desktop-session operations that follow the normal RustDesk connection path
 - MCP terminal-session operations
 - explicit local input lock and unlock semantics for agent-driven desktop tasks
