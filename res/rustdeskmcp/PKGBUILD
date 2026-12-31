@@ -1,0 +1,36 @@
+pkgname=rustdeskmcp
+pkgver=1.5.5
+pkgrel=1
+pkgdesc="RustDesk 1.5.5 with embedded MCP server (coexists with official RustDesk)"
+arch=('x86_64')
+url="https://github.com/light-cheng/rustdesk"
+license=('AGPL-3.0-or-later')
+depends=('gtk3' 'xdotool' 'libxcb' 'libxfixes' 'alsa-lib' 'libva' 'libayatana-appindicator' 'gst-plugins-base' 'gst-plugin-pipewire' 'hicolor-icon-theme')
+optdepends=(
+  'libdrm: DRM screen capture'
+  'libglvnd: DRM screen capture'
+  'xdg-desktop-portal: Wayland screen capture'
+  'zenity: file dialogs'
+)
+options=('!strip' '!debug')
+install=pacman_install
+
+package() {
+  mkdir -p "${pkgdir}/usr/share/rustdeskmcp"
+  cp -r "${HBB}/flutter/build/linux/x64/release/bundle/"* -t "${pkgdir}/usr/share/rustdeskmcp"
+
+  so=$(find "${DRMTAP_PREBUILT_DIR:-${HBB}/third_party/libdrmtap/build-pkg}" -maxdepth 1 -type f -name 'libdrmtap.so.0.*' 2>/dev/null || true)
+  if [[ -n "$so" ]]; then
+    install -Dm 755 "$so" -t "${pkgdir}/usr/lib/rustdeskmcp"
+    ln -s "$(basename "$so")" "${pkgdir}/usr/lib/rustdeskmcp/libdrmtap.so.0"
+  fi
+
+  mkdir -p "${pkgdir}/usr/bin"
+  ln -s /usr/share/rustdeskmcp/rustdeskmcp "${pkgdir}/usr/bin/rustdeskmcp"
+
+  install -Dm 644 "${HBB}/res/rustdeskmcp/rustdeskmcp.service" "${pkgdir}/usr/lib/systemd/system/rustdeskmcp.service"
+  install -Dm 644 "${HBB}/res/rustdeskmcp/rustdeskmcp.desktop" "${pkgdir}/usr/share/applications/rustdeskmcp.desktop"
+  install -Dm 644 "${HBB}/res/rustdeskmcp/rustdeskmcp-link.desktop" "${pkgdir}/usr/share/applications/rustdeskmcp-link.desktop"
+  install -Dm 644 "${HBB}/res/128x128@2x.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/rustdeskmcp.png"
+  install -Dm 644 "${HBB}/res/scalable.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/rustdeskmcp.svg"
+}

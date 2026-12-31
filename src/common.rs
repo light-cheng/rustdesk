@@ -128,25 +128,28 @@ pub fn init_sodium() {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-fn is_mcp_executable() -> bool {
-    std::env::current_exe()
-        .ok()
-        .map_or(false, |path| {
-            path.file_stem()
-                .and_then(|stem| stem.to_str())
-                .map_or(false, |name| name.eq_ignore_ascii_case("RustDeskMCP"))
-                || path.ancestors().any(|ancestor| {
-                    ancestor
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .map_or(false, |name| name.eq_ignore_ascii_case("RustDeskMCP.app"))
-                })
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn is_mcp_exe_path(path: &std::path::Path) -> bool {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .map_or(false, |name| name.eq_ignore_ascii_case("RustDeskMCP"))
+        || path.ancestors().any(|ancestor| {
+            ancestor
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map_or(false, |name| name.eq_ignore_ascii_case("RustDeskMCP.app"))
         })
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn is_mcp_executable() -> bool {
+    std::env::current_exe()
+        .ok()
+        .map_or(false, |path| is_mcp_exe_path(&path))
+}
+
 pub fn pre_global_init_app_name() {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     if is_mcp_executable() {
         *hbb_common::config::APP_NAME.write().unwrap() = "RustDeskMCP".to_owned();
         std::env::set_var(PORTABLE_APPNAME_RUNTIME_ENV_KEY, "RustDeskMCP");
@@ -2686,9 +2689,9 @@ pub fn read_custom_client(config: &str) {
 
     if let Some(app_name) = data.remove("app-name") {
         if let Some(app_name) = app_name.as_str() {
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             let allow_override = !is_mcp_executable();
-            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
             let allow_override = true;
             if allow_override {
                 *config::APP_NAME.write().unwrap() = app_name.to_owned();
@@ -3710,5 +3713,29 @@ mod tests {
         // `decode_id_pk` is the same blob minus the fingerprint, so the field is invisible to
         // non-WebRTC handshakes.
         assert_eq!(decode_id_pk(&signed, &pk).unwrap(), (id, their_pk));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn test_is_mcp_exe_path() {
+        use std::path::Path;
+
+        assert!(super::is_mcp_exe_path(Path::new(
+            "/usr/share/rustdeskmcp/rustdeskmcp"
+        )));
+        assert!(super::is_mcp_exe_path(Path::new(
+            "/tmp/.mount_RustDe123/usr/share/rustdeskmcp/rustdeskmcp"
+        )));
+        assert!(super::is_mcp_exe_path(Path::new(
+            "/Applications/RustDeskMCP.app/Contents/MacOS/RustDeskMCP"
+        )));
+        #[cfg(windows)]
+        assert!(super::is_mcp_exe_path(Path::new(
+            r"C:\RustDeskMCP\RustDeskMCP.exe"
+        )));
+        assert!(!super::is_mcp_exe_path(Path::new(
+            "/usr/share/rustdesk/rustdesk"
+        )));
+        assert!(!super::is_mcp_exe_path(Path::new("/usr/bin/rustdesk")));
     }
 }

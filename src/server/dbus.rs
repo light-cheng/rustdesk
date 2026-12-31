@@ -11,12 +11,21 @@ use std::collections::HashMap;
 use std::{error::Error, fmt, time::Duration};
 
 const DBUS_NAME: &str = "org.rustdesk.rustdesk";
+const DBUS_NAME_MCP: &str = "org.rustdesk.rustdeskmcp";
 const DBUS_PREFIX: &str = "/dbus";
 const DBUS_METHOD_NEW_CONNECTION: &str = "NewConnection";
 const DBUS_METHOD_NEW_CONNECTION_ID: &str = "id";
 const DBUS_METHOD_RETURN: &str = "ret";
 const DBUS_METHOD_RETURN_SUCCESS: &str = "ok";
 const DBUS_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn dbus_name() -> &'static str {
+    if crate::get_app_name().eq_ignore_ascii_case("RustDeskMCP") {
+        DBUS_NAME_MCP
+    } else {
+        DBUS_NAME
+    }
+}
 
 #[derive(Debug)]
 struct DbusError(String);
@@ -37,10 +46,11 @@ impl Error for DbusError {}
 /// `dbus-send --session --print-reply --dest=org.rustdesk.rustdesk /dbus org.rustdesk.rustdesk.NewConnection string:'PEER_ID'`
 pub fn invoke_new_connection(uni_links: String) -> Result<(), Box<dyn Error>> {
     log::info!("Starting dbus service for uni");
+    let dbus_name = dbus_name();
     let conn = Connection::new_session()?;
-    let proxy = conn.with_proxy(DBUS_NAME, DBUS_PREFIX, DBUS_TIMEOUT);
+    let proxy = conn.with_proxy(dbus_name, DBUS_PREFIX, DBUS_TIMEOUT);
     let (ret,): (String,) =
-        proxy.method_call(DBUS_NAME, DBUS_METHOD_NEW_CONNECTION, (uni_links,))?;
+        proxy.method_call(dbus_name, DBUS_METHOD_NEW_CONNECTION, (uni_links,))?;
     if ret != DBUS_METHOD_RETURN_SUCCESS {
         log::error!("error on call new connection to dbus server");
         return Err(Box::new(DbusError("not success".to_string())));
@@ -54,10 +64,11 @@ pub fn invoke_new_connection(uni_links: String) -> Result<(), Box<dyn Error>> {
 /// The function will block current thread to serve dbus server.
 /// So it's suitable to spawn a new thread dedicated to dbus server.
 pub fn start_dbus_server() -> Result<(), Box<dyn Error>> {
+    let dbus_name = dbus_name();
     let conn: Connection = Connection::new_session()?;
-    let _ = conn.request_name(DBUS_NAME, false, true, false)?;
+    let _ = conn.request_name(dbus_name, false, true, false)?;
     let mut cr = Crossroads::new();
-    let token = cr.register(DBUS_NAME, handle_client_message);
+    let token = cr.register(dbus_name, handle_client_message);
     cr.insert(DBUS_PREFIX, &[token], ());
     cr.serve(&conn)?;
     Ok(())

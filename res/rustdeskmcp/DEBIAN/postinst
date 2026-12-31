@@ -1,0 +1,17 @@
+#!/bin/bash
+set -e
+
+if [ "$1" = configure ]; then
+  INITSYS=$(ls -al /proc/1/exe 2>/dev/null | awk -F' ' '{print $NF}' | awk -F'/' '{print $NF}')
+  if [ "systemd" = "$INITSYS" ]; then
+    if [ -e /usr/lib/systemd/system/rustdeskmcp.service ] && [ -e /usr/bin/pkill ]; then
+      sed -i 's|ExecStop=pkill |ExecStop=/usr/bin/pkill |g' /usr/lib/systemd/system/rustdeskmcp.service || true
+    fi
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q || true
+  fi
+fi
+
+exit 0

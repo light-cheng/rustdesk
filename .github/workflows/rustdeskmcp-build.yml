@@ -10,6 +10,7 @@ on:
           - all
           - macos-arm64
           - windows-x64
+          - linux-x64
         default: all
         required: true
       macos_runner:
@@ -29,6 +30,8 @@ env:
   FLUTTER_VERSION: "3.24.5"
   MAC_RUST_VERSION: "1.81"
   SCITER_RUST_VERSION: "1.75"
+  LINUX_RUST_VERSION: "1.75.0"
+  VERSION: "1.5.5"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
 
 jobs:
@@ -208,3 +211,322 @@ jobs:
           path: |
             RustDeskMCP-windows-x64-1.5.5.zip
             RustDeskMCP-windows-x64-1.5.5.zip.sha256
+
+  linux-x64:
+    if: ${{ inputs.target == 'all' || inputs.target == 'linux-x64' }}
+    needs: generate-bridge
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Maximize build space
+        run: |
+          sudo rm -rf /opt/ghc /usr/local/lib/android /usr/share/dotnet
+          sudo apt-get update -y
+          sudo apt-get install -y nasm
+      - name: Set swap space
+        uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c33dba90353a7c
+        with:
+          swap-size-gb: 12
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bridge-artifact
+          path: ./
+      - name: Disable staticlib crate-type
+        run: |
+          sed -i 's/\["cdylib", "staticlib", "rlib"\]/["cdylib", "rlib"]/g' Cargo.toml
+          grep -F 'crate-type = ["cdylib", "rlib"]' Cargo.toml
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_BINARY_SOURCES: clear
+        run: |
+          sudo apt-get install -y libva-dev
+          if ! $VCPKG_ROOT/vcpkg install --triplet x64-linux --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"
+              echo "======"
+              cat "$_1"
+              echo "======"
+              echo ""
+            done
+            exit 1
+          fi
+          rm -rf /opt/artifacts/vcpkg/buildtrees /opt/artifacts/vcpkg/downloads
+      - name: Build libdrmtap
+        run: |
+          sudo apt-get install -y meson ninja-build pkg-config libdrm-dev libegl1-mesa-dev libgles2-mesa-dev
+          python3 - <<'PY'
+          import importlib.util, sys
+          spec = importlib.util.spec_from_file_location("b", "build.py")
+          b = importlib.util.module_from_spec(spec)
+          sys.argv = ["build.py"]
+          spec.loader.exec_module(b)
+          print(f"::notice::built {b.build_libdrmtap_so()}")
+          PY
+        shell: bash
+      - name: Build Linux application and DEB package
+        uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8
+        with:
+          arch: x86_64
+          distro: ubuntu18.04
+          githubToken: ''
+          dockerRunArgs: |
+            --volume "${PWD}:/workspace"
+            --volume "/opt/artifacts:/opt/artifacts"
+          shell: /bin/bash
+          install: |
+            apt-get update -y
+            apt-get install -y \
+              build-essential \
+              clang \
+              cmake \
+              curl \
+              gcc \
+              git \
+              g++ \
+              libayatana-appindicator3-dev \
+              libasound2-dev \
+              libclang-10-dev \
+              libgstreamer1.0-dev \
+              libgstreamer-plugins-base1.0-dev \
+              libgtk-3-dev \
+              libpulse-dev \
+              libva-dev \
+              libxcb-randr0-dev \
+              libxcb-shape0-dev \
+              libxcb-xfixes0-dev \
+              libxdo-dev \
+              libxfixes-dev \
+              llvm-10-dev \
+              nasm \
+              ninja-build \
+              pkg-config \
+              python3 \
+              unzip \
+              wget \
+              xz-utils \
+              libssl-dev
+            apt-get remove -y libopus-dev || true
+          run: |
+            set -euo pipefail
+            git config --global --add safe.directory "*"
+
+            # Install pinned Rust toolchain
+            pushd /opt
+            wget -O rust.tar.gz "https://static.rust-lang.org/dist/rust-${{ env.LINUX_RUST_VERSION }}-x86_64-unknown-linux-gnu.tar.gz"
+            echo "473978b6f8ff216389f9e89315211c6b683cf95a966196e7914b46e8cf0d74f6  rust.tar.gz" | sha256sum -c -
+            tar -zxf rust.tar.gz && rm rust.tar.gz
+            cd "rust-${{ env.LINUX_RUST_VERSION }}-x86_64-unknown-linux-gnu" && ./install.sh
+            cd /opt && rm -rf "rust-${{ env.LINUX_RUST_VERSION }}-x86_64-unknown-linux-gnu"
+            popd
+
+            mkdir -p ~/.cargo
+            cat > ~/.cargo/config <<'CARGO_EOF'
+            [source.crates-io]
+            registry = 'https://github.com/rust-lang/crates.io-index'
+            CARGO_EOF
+
+            cd /workspace
+            export VCPKG_ROOT=/opt/artifacts/vcpkg
+            export DRMTAP_PREBUILT_DIR=/workspace/third_party/libdrmtap/build-pkg
+            export CARGO_INCREMENTAL=0
+
+            FEATURES="hwcodec,flutter,unix-file-copy-paste,drm,drm-wake"
+            cargo build --locked --lib --features "$FEATURES" --release
+            cargo test --locked --release --lib --features "$FEATURES" mcp_input_bypasses_modifier_swaps
+            cargo test --locked --release --lib --features "$FEATURES" test_is_mcp_exe_path
+            cargo test --locked --release -p scrap --features drm abi_gate
+            rm -rf target/release/deps target/release/build ~/.cargo
+
+            # Install pinned Flutter SDK
+            pushd /opt
+            wget "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${{ env.FLUTTER_VERSION }}-stable.tar.xz"
+            echo "a7c82f551a9eae018e078f6bb186171e5a77920d35a3d75a61d9a593d0a9e4ae  flutter_linux_${{ env.FLUTTER_VERSION }}-stable.tar.xz" | sha256sum -c -
+            tar xf "flutter_linux_${{ env.FLUTTER_VERSION }}-stable.tar.xz" && rm "flutter_linux_${{ env.FLUTTER_VERSION }}-stable.tar.xz"
+            export PATH=/opt/flutter/bin:$PATH
+            flutter doctor -v
+            cd /opt/flutter
+            git apply /workspace/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
+            popd
+
+            cd /workspace/flutter
+            flutter pub get --enforce-lockfile
+            flutter build linux --release
+
+            BUNDLE=/workspace/flutter/build/linux/x64/release/bundle
+            test -x "$BUNDLE/rustdeskmcp"
+            grep -qaF '/usr/lib/rustdeskmcp/libdrmtap.so.0' "$BUNDLE/lib/librustdesk.so"
+            grep -qaF 'enable-drm-display-wake' "$BUNDLE/lib/librustdesk.so"
+            grep -qaF 'org.rustdesk.rustdeskmcp' "$BUNDLE/lib/librustdesk.so"
+
+            cd /workspace
+            rm -rf tmpdeb
+            mkdir -p tmpdeb/DEBIAN \
+              tmpdeb/usr/bin \
+              tmpdeb/usr/share/rustdeskmcp \
+              tmpdeb/usr/lib/rustdeskmcp \
+              tmpdeb/usr/lib/systemd/system \
+              tmpdeb/usr/share/applications \
+              tmpdeb/usr/share/icons/hicolor/256x256/apps \
+              tmpdeb/usr/share/icons/hicolor/scalable/apps
+
+            cp -r "$BUNDLE"/* tmpdeb/usr/share/rustdeskmcp/
+            ln -s /usr/share/rustdeskmcp/rustdeskmcp tmpdeb/usr/bin/rustdeskmcp
+
+            shopt -s nullglob
+            drmtap_sos=("$DRMTAP_PREBUILT_DIR"/libdrmtap.so.0.*)
+            if [ "${#drmtap_sos[@]}" -ne 1 ]; then
+              echo "::error::expected one libdrmtap.so.0.*, found ${#drmtap_sos[@]}: ${drmtap_sos[*]-none}"
+              exit 1
+            fi
+            drmtap_so="${drmtap_sos[0]}"
+            cp "$drmtap_so" tmpdeb/usr/lib/rustdeskmcp/
+            ln -s "$(basename "$drmtap_so")" tmpdeb/usr/lib/rustdeskmcp/libdrmtap.so.0
+
+            install -m 644 res/rustdeskmcp/rustdeskmcp.service tmpdeb/usr/lib/systemd/system/rustdeskmcp.service
+            install -m 644 res/rustdeskmcp/rustdeskmcp.desktop tmpdeb/usr/share/applications/rustdeskmcp.desktop
+            install -m 644 res/rustdeskmcp/rustdeskmcp-link.desktop tmpdeb/usr/share/applications/rustdeskmcp-link.desktop
+            install -m 644 res/128x128@2x.png tmpdeb/usr/share/icons/hicolor/256x256/apps/rustdeskmcp.png
+            install -m 644 res/scalable.svg tmpdeb/usr/share/icons/hicolor/scalable/apps/rustdeskmcp.svg
+
+            cat > tmpdeb/DEBIAN/control <<'CTRL_EOF'
+            Package: rustdeskmcp
+            Section: net
+            Priority: optional
+            Version: ${{ env.VERSION }}
+            Architecture: amd64
+            Maintainer: rustdesk <info@rustdesk.com>
+            Homepage: https://github.com/light-cheng/rustdesk
+            Depends: libgtk-3-0t64 | libgtk-3-0, libxcb-randr0, libxdo3 | libxdo4, libxfixes3, libxcb-shape0, libxcb-xfixes0, libasound2t64 | libasound2, libsystemd0, curl, libva2, libva-drm2, libva-x11-2, libgstreamer-plugins-base1.0-0, gstreamer1.0-pipewire
+            Recommends: libayatana-appindicator3-1, libdrm2 (>= 2.4.101), libegl1, libgles2
+            Description: RustDesk 1.5.5 with embedded MCP server (coexists with official RustDesk).
+
+            CTRL_EOF
+
+            cp -a res/rustdeskmcp/DEBIAN/* tmpdeb/DEBIAN/
+            chmod 0755 tmpdeb/DEBIAN/preinst tmpdeb/DEBIAN/postinst tmpdeb/DEBIAN/prerm tmpdeb/DEBIAN/postrm
+            (cd tmpdeb && find . -type f ! -path './DEBIAN/*' | sort | sed 's|^\./||' | xargs -r md5sum) > tmpdeb/DEBIAN/md5sums
+
+            dpkg-deb -Zxz -b tmpdeb "/workspace/RustDeskMCP-${{ env.VERSION }}-x86_64.deb"
+            rm -rf tmpdeb
+            chmod -R a+rX /workspace/flutter/build "/workspace/RustDeskMCP-${{ env.VERSION }}-x86_64.deb"
+      - name: Build Arch Linux package
+        uses: rustdesk-org/arch-makepkg-action@04200739ed1d0bf6f2188b6736b26a767c57a7f9
+        with:
+          packages:
+          scripts: |
+            cd res/rustdeskmcp && HBB="$(pwd)/../.." FLUTTER=1 makepkg -f
+      - name: Move Arch package and verify DEB and Arch packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEB="RustDeskMCP-${{ env.VERSION }}-x86_64.deb"
+          ARCH_PKG="rustdeskmcp-${{ env.VERSION }}-1-x86_64.pkg.tar.zst"
+          mv "res/rustdeskmcp/${ARCH_PKG}" "./${ARCH_PKG}"
+
+          test "$(dpkg-deb -f "$DEB" Package)" = "rustdeskmcp"
+          DEB_CONTENTS="$(dpkg -c "$DEB")"
+          for required in \
+            'usr/share/rustdeskmcp/rustdeskmcp' \
+            'usr/lib/rustdeskmcp/libdrmtap.so.0' \
+            'usr/lib/systemd/system/rustdeskmcp.service' \
+            'usr/share/applications/rustdeskmcp.desktop'; do
+            grep -qF "$required" <<<"$DEB_CONTENTS" || { echo "::error::$DEB missing $required"; exit 1; }
+          done
+          if grep -E '(^|/)rustdesk(\.(service|desktop|png|svg)|$)|usr/(bin|share|lib)/rustdesk(/|$)' <<<"$DEB_CONTENTS"; then
+            echo "::error::$DEB contains colliding official rustdesk path(s)"
+            exit 1
+          fi
+
+          ARCH_CONTENTS="$(tar --zstd -tf "$ARCH_PKG")"
+          for required in \
+            'usr/share/rustdeskmcp/rustdeskmcp' \
+            'usr/lib/rustdeskmcp/libdrmtap.so.0' \
+            'usr/lib/systemd/system/rustdeskmcp.service' \
+            'usr/share/applications/rustdeskmcp.desktop'; do
+            grep -qF "$required" <<<"$ARCH_CONTENTS" || { echo "::error::$ARCH_PKG missing $required"; exit 1; }
+          done
+          if grep -E '(^|/)rustdesk(\.(service|desktop|png|svg)|$)|usr/(bin|share|lib)/rustdesk(/|$)' <<<"$ARCH_CONTENTS"; then
+            echo "::error::$ARCH_PKG contains colliding official rustdesk path(s)"
+            exit 1
+          fi
+
+          sha256sum "$DEB" > "${DEB}.sha256"
+          sha256sum -c "${DEB}.sha256"
+          sha256sum "$ARCH_PKG" > "${ARCH_PKG}.sha256"
+          sha256sum -c "${ARCH_PKG}.sha256"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: RustDeskMCP-1.5.5-x86_64-deb
+          if-no-files-found: error
+          path: |
+            RustDeskMCP-1.5.5-x86_64.deb
+            RustDeskMCP-1.5.5-x86_64.deb.sha256
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: RustDeskMCP-1.5.5-x86_64-arch
+          if-no-files-found: error
+          path: |
+            rustdeskmcp-1.5.5-1-x86_64.pkg.tar.zst
+            rustdeskmcp-1.5.5-1-x86_64.pkg.tar.zst.sha256
+
+  linux-x64-appimage:
+    if: ${{ inputs.target == 'all' || inputs.target == 'linux-x64' }}
+    needs: linux-x64
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: RustDeskMCP-1.5.5-x86_64-deb
+          path: .
+      - name: Move DEB for AppImage builder
+        run: mv "RustDeskMCP-${{ env.VERSION }}-x86_64.deb" appimage/rustdeskmcp.deb
+      - name: Build and verify AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y libarchive-tools libfuse2
+          sudo pip3 install "setuptools_scm<10"
+          sudo pip3 install git+https://github.com/rustdesk-org/appimage-builder.git@4ea36c95c6f3e29ff3c35807c1651ba353302f21
+
+          pushd appimage
+          ./build-apprun.sh x86_64
+          sudo appimage-builder --skip-tests --recipe ./AppImageBuilder-rustdeskmcp-x86_64.yml
+          cmp AppDir/AppRun appimage-build/AppRun/v2.0.0/AppRun-Release-x86_64
+          test -x AppDir/usr/share/rustdeskmcp/rustdeskmcp
+          grep -qF 'usr/share/rustdeskmcp/lib' AppDir/AppRun.env
+          grep -qF 'GDK_BACKEND' AppDir/AppRun.env
+
+          shopt -s nullglob
+          appimages=(*.AppImage)
+          if [ "${#appimages[@]}" -ne 1 ]; then
+            echo "::error::expected one .AppImage, found ${#appimages[@]}: ${appimages[*]-none}"
+            exit 1
+          fi
+          TARGET="../RustDeskMCP-${{ env.VERSION }}-x86_64.AppImage"
+          mv "${appimages[0]}" "$TARGET"
+          popd
+
+          FINAL="RustDeskMCP-${{ env.VERSION }}-x86_64.AppImage"
+          sudo chown "$(id -u):$(id -g)" "$FINAL"
+          chmod 0755 "$FINAL"
+          sha256sum "$FINAL" > "${FINAL}.sha256"
+          sha256sum -c "${FINAL}.sha256"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: RustDeskMCP-1.5.5-x86_64-appimage
+          if-no-files-found: error
+          path: |
+            RustDeskMCP-1.5.5-x86_64.AppImage
+            RustDeskMCP-1.5.5-x86_64.AppImage.sha256

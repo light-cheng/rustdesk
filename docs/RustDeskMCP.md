@@ -71,7 +71,7 @@ This fork does not yet expose MCP support for:
 
 ### App identity
 
-On macOS and Windows, this fork uses the `RustDeskMCP` app identity and separate application data and service names.
+On macOS, Windows, and Linux, this fork uses the `RustDeskMCP` app identity and separate application data and service names.
 
 ### MCP enablement
 
@@ -124,7 +124,7 @@ The transport is JSON-RPC 2.0 over HTTP `POST`. Requests carrying an `Origin` he
 
 ## macOS Apple Silicon
 
-The manual **Build RustDeskMCP** Actions workflow accepts `all`, `macos-arm64`, or `windows-x64`. The macOS job uses the `macos-26` runner, Rust 1.81, Flutter 3.44.9, the matching Flutter bridge, and `arm64-osx` vcpkg dependencies. It produces an unsigned `RustDeskMCP-1.5.5-aarch64.dmg` and SHA-256 file. The build targets macOS 12.3 or newer and needs no Apple signing secrets.
+The manual **Build RustDeskMCP** Actions workflow accepts `all`, `macos-arm64`, `windows-x64`, or `linux-x64`. The macOS job uses the `macos-26` runner, Rust 1.81, Flutter 3.44.9, the matching Flutter bridge, and `arm64-osx` vcpkg dependencies. It produces an unsigned `RustDeskMCP-1.5.5-aarch64.dmg` and SHA-256 file. The build targets macOS 12.3 or newer and needs no Apple signing secrets.
 
 Install `RustDeskMCP.app` alongside the official app. Its executable is `RustDeskMCP`, bundle ID is `com.carriez.rustdeskmcp`, and URL scheme is `rustdeskmcp://`. Its normal configuration and IPC paths use the RustDeskMCP app name. The local MCP endpoint is shared by all copies of this fork, so only one can bind port 59940.
 
@@ -139,3 +139,15 @@ The `windows-x64` job uses Windows 2022, Rust 1.75, Flutter 3.24.5, the default 
 When a Windows client controls macOS and **Swap control-command key** is off, Alt and Win are exchanged for the remote Mac, including keyboard and mouse modifiers. MCP keyboard and mouse input bypasses both this mapping and the built-in swap. A macOS client controlling Windows keeps the upstream behavior; its toolbar setting controls the built-in swap.
 
 The official public server defaults in `libs/hbb_common` are unchanged.
+
+## Linux x64
+
+The `linux-x64` workflow target builds on `ubuntu-22.04` (inside the `ubuntu18.04` container for the core binary and Flutter bundle, matching upstream glibc compatibility) with Rust 1.75.0, Flutter 3.24.5, the default Flutter bridge, and `x64-linux` vcpkg dependencies. It produces three isolated packages with SHA-256 files:
+
+- `RustDeskMCP-1.5.5-x86_64.AppImage` (portable cross-distro build, recommended for Arch/Omarchy coexistence)
+- `rustdeskmcp-1.5.5-1-x86_64.pkg.tar.zst` (native Arch Linux / Omarchy package)
+- `RustDeskMCP-1.5.5-x86_64.deb` (independent Debian/Ubuntu package)
+
+All three use the `rustdeskmcp` executable name, `RustDeskMCP` app identity (`~/.config/rustdeskmcp`, `~/.local/share/logs/RustDeskMCP`, `/tmp/RustDeskMCP-*`, `rustdeskmcp://`, D-Bus name `org.rustdesk.rustdeskmcp`), and `/usr/lib/rustdeskmcp/libdrmtap.so.0` to coexist with official `rustdesk`. The packaged `rustdeskmcp.service` is installed passively and is not auto-enabled or auto-started by install hooks.
+
+For Omarchy / Hyprland (Wayland), the AppImage sets `GDK_BACKEND=x11` (running through XWayland) and preserves host `XDG_DATA_DIRS` for `gdk-pixbuf 2.43+`. If `fuse2` is not installed, launch the AppImage with `--appimage-extract-and-run`.

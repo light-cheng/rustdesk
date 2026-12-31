@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=RustDeskMCP
+NoDisplay=true
+MimeType=x-scheme-handler/rustdeskmcp;
+TryExec=rustdeskmcp
+Exec=rustdeskmcp %u
+Icon=rustdeskmcp
+Terminal=false
+Type=Application
+StartupNotify=false
+StartupWMClass=rustdeskmcp
