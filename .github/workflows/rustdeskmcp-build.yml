@@ -433,7 +433,8 @@ jobs:
         with:
           packages:
           scripts: |
-            cd res/rustdeskmcp && HBB="$(pwd)/../.." FLUTTER=1 makepkg -f
+            # Package the prebuilt bundle without requiring runtime dependencies in the container.
+            cd res/rustdeskmcp && HBB="$(pwd)/../.." FLUTTER=1 makepkg -fd
       - name: Move Arch package and verify DEB and Arch packages
         shell: bash
         run: |
